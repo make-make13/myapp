@@ -609,8 +609,10 @@ app.get('/api/snippets/create/:folderName', async (req, res) => {
                 try {
                     await new Promise((resolve, reject) => {
                         const runPython = (cmd: string) => {
-                            const pythonProcess = spawn(cmd, ['snippet_maker.py', inputPath, outputWavPath]);
-                            
+                            const pythonProcess = spawn(cmd, ['snippet_maker.py', inputPath, outputWavPath], {
+                                shell: process.platform === 'win32'
+                            });
+
                             let errorOutput = '';
                             let hasError = false;
 
@@ -626,19 +628,18 @@ app.get('/api/snippets/create/:folderName', async (req, res) => {
                                     reject(new Error(`Python script exited with code ${code}. Error: ${errorOutput}`));
                                 }
                             });
-                            
+
                             pythonProcess.on('error', (err: any) => {
                                 hasError = true;
                                 if (err.code === 'ENOENT' && cmd === 'python3') {
-                                    // Try 'python' if 'python3' is not found
                                     runPython('python');
                                 } else {
                                     reject(new Error(`Failed to start python: ${err.message}`));
                                 }
                             });
                         };
-                        
-                        runPython('python3');
+
+                        runPython(process.platform === 'win32' ? 'python' : 'python3');
                     });
                 } catch (err: any) {
                     console.error(`Failed to create snippet for ${file}:`, err.message);
@@ -663,8 +664,11 @@ app.get('/api/install-deps', (req, res) => {
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
 
-    const pipProcess = spawn('python3', ['-m', 'pip', 'install', 'numpy', 'librosa', 'scipy', 'soundfile', 'demucs']);
-    
+    const pythonCmd = process.platform === 'win32' ? 'python' : 'python3';
+    const pipProcess = spawn(pythonCmd, ['-m', 'pip', 'install', 'numpy', 'librosa', 'scipy', 'soundfile', 'demucs'], {
+        shell: process.platform === 'win32'
+    });
+
     pipProcess.stdout.on('data', (data) => {
         res.write(`data: ${JSON.stringify({ type: 'log', message: data.toString() })}\n\n`);
     });
@@ -676,80 +680,31 @@ app.get('/api/install-deps', (req, res) => {
     pipProcess.on('close', (code) => {
         if (code === 0) {
             res.write(`data: ${JSON.stringify({ type: 'log', message: 'Python зависимости установлены. Проверка FFmpeg...' })}\n\n`);
-            
-            const ffmpegCheck = spawn('ffmpeg', ['-version']);
+
+            const ffmpegCheck = spawn('ffmpeg', ['-version'], {
+                shell: process.platform === 'win32'
+            });
             ffmpegCheck.on('error', () => {
-                res.write(`data: ${JSON.stringify({ type: 'log', message: 'FFmpeg не найден. Попытка установки...' })}\n\n`);
-                const aptProcess = spawn('sudo', ['apt-get', 'install', '-y', 'ffmpeg']);
-                aptProcess.stdout.on('data', (data) => res.write(`data: ${JSON.stringify({ type: 'log', message: data.toString() })}\n\n`));
-                aptProcess.stderr.on('data', (data) => res.write(`data: ${JSON.stringify({ type: 'log', message: data.toString() })}\n\n`));
-                aptProcess.on('close', (aptCode) => {
-                    if (aptCode === 0) {
-                        res.write(`data: ${JSON.stringify({ type: 'log', message: 'FFmpeg успешно установлен.' })}\n\n`);
-                    } else {
-                        res.write(`data: ${JSON.stringify({ type: 'log', message: 'Не удалось установить FFmpeg автоматически. Пожалуйста, установите его вручную.' })}\n\n`);
-                    }
-                    res.write(`data: ${JSON.stringify({ type: 'done' })}\n\n`);
-                    res.end();
-                });
+                res.write(`data: ${JSON.stringify({ type: 'log', message: 'FFmpeg не найден. На Windows установите вручную с https://ffmpeg.org' })}\n\n`);
+                res.write(`data: ${JSON.stringify({ type: 'done' })}\n\n`);
+                res.end();
             });
             ffmpegCheck.on('close', (ffmpegCode) => {
                 if (ffmpegCode === 0) {
                     res.write(`data: ${JSON.stringify({ type: 'log', message: 'FFmpeg уже установлен.' })}\n\n`);
-                    res.write(`data: ${JSON.stringify({ type: 'done' })}\n\n`);
-                    res.end();
                 }
+                res.write(`data: ${JSON.stringify({ type: 'done' })}\n\n`);
+                res.end();
             });
         } else {
             res.write(`data: ${JSON.stringify({ type: 'error', message: `pip exited with code ${code}` })}\n\n`);
             res.end();
         }
     });
-    
+
     pipProcess.on('error', (err: any) => {
-        if (err.code === 'ENOENT') {
-            const pipFallback = spawn('python', ['-m', 'pip', 'install', 'numpy', 'librosa', 'scipy', 'soundfile', 'demucs']);
-            pipFallback.stdout.on('data', (data) => res.write(`data: ${JSON.stringify({ type: 'log', message: data.toString() })}\n\n`));
-            pipFallback.stderr.on('data', (data) => res.write(`data: ${JSON.stringify({ type: 'log', message: data.toString() })}\n\n`));
-            pipFallback.on('close', (code) => {
-                if (code === 0) {
-                    res.write(`data: ${JSON.stringify({ type: 'log', message: 'Python зависимости установлены. Проверка FFmpeg...' })}\n\n`);
-                    const ffmpegCheck = spawn('ffmpeg', ['-version']);
-                    ffmpegCheck.on('error', () => {
-                        res.write(`data: ${JSON.stringify({ type: 'log', message: 'FFmpeg не найден. Попытка установки...' })}\n\n`);
-                        const aptProcess = spawn('sudo', ['apt-get', 'install', '-y', 'ffmpeg']);
-                        aptProcess.stdout.on('data', (data) => res.write(`data: ${JSON.stringify({ type: 'log', message: data.toString() })}\n\n`));
-                        aptProcess.stderr.on('data', (data) => res.write(`data: ${JSON.stringify({ type: 'log', message: data.toString() })}\n\n`));
-                        aptProcess.on('close', (aptCode) => {
-                            if (aptCode === 0) {
-                                res.write(`data: ${JSON.stringify({ type: 'log', message: 'FFmpeg успешно установлен.' })}\n\n`);
-                            } else {
-                                res.write(`data: ${JSON.stringify({ type: 'log', message: 'Не удалось установить FFmpeg автоматически. Пожалуйста, установите его вручную.' })}\n\n`);
-                            }
-                            res.write(`data: ${JSON.stringify({ type: 'done' })}\n\n`);
-                            res.end();
-                        });
-                    });
-                    ffmpegCheck.on('close', (ffmpegCode) => {
-                        if (ffmpegCode === 0) {
-                            res.write(`data: ${JSON.stringify({ type: 'log', message: 'FFmpeg уже установлен.' })}\n\n`);
-                            res.write(`data: ${JSON.stringify({ type: 'done' })}\n\n`);
-                            res.end();
-                        }
-                    });
-                } else {
-                    res.write(`data: ${JSON.stringify({ type: 'error', message: `pip exited with code ${code}` })}\n\n`);
-                    res.end();
-                }
-            });
-            pipFallback.on('error', (e) => {
-                res.write(`data: ${JSON.stringify({ type: 'error', message: e.message })}\n\n`);
-                res.end();
-            });
-        } else {
-            res.write(`data: ${JSON.stringify({ type: 'error', message: err.message })}\n\n`);
-            res.end();
-        }
+        res.write(`data: ${JSON.stringify({ type: 'error', message: `Failed to run pip: ${err.message}` })}\n\n`);
+        res.end();
     });
 });
 
@@ -777,8 +732,10 @@ app.get('/api/make-minus', async (req, res) => {
         }
 
         const runPython = (cmd: string) => {
-            const pythonProcess = spawn(cmd, ['minus_maker.py', sourceDir, targetDir]);
-            
+            const pythonProcess = spawn(cmd, ['minus_maker.py', sourceDir, targetDir], {
+                shell: process.platform === 'win32'
+            });
+
             let hasError = false;
 
             pythonProcess.stdout.on('data', (data) => {
@@ -786,11 +743,9 @@ app.get('/api/make-minus', async (req, res) => {
                 for (const line of lines) {
                     if (line.trim()) {
                         try {
-                            // Only forward valid JSON from python script
                             JSON.parse(line);
                             res.write(`data: ${line}\n\n`);
                         } catch (e) {
-                            // Ignore non-JSON stdout
                             console.log('Python stdout:', line);
                         }
                     }
@@ -810,7 +765,7 @@ app.get('/api/make-minus', async (req, res) => {
                 }
                 res.end();
             });
-            
+
             pythonProcess.on('error', (err: any) => {
                 hasError = true;
                 if (err.code === 'ENOENT' && cmd === 'python3') {
@@ -821,8 +776,8 @@ app.get('/api/make-minus', async (req, res) => {
                 }
             });
         };
-        
-        runPython('python3');
+
+        runPython(process.platform === 'win32' ? 'python' : 'python3');
 
     } catch (e: any) {
         res.write(`data: ${JSON.stringify({ type: 'error', message: e.message })}\n\n`);
